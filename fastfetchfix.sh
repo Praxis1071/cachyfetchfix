@@ -1,26 +1,65 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
 echo "🚀 Fastfetch yapılandırması başlatılıyor..."
 
-# 1. Yapılandırma dizinini oluştur
-# Eğer dizin yoksa oluşturur, varsa hata vermez
-mkdir -p ~/.config/fastfetch
-echo "✅ Yapılandırma klasörü kontrol edildi."
+# 1. Fastfetch yapılandırmasını ayarla
+FASTFETCH_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fastfetch"
+mkdir -p "$FASTFETCH_DIR"
 
-# 2. 18.jsonc şablonunu varsayılan config.jsonc olarak kopyala
-# Önce examples dizinine bakar, bulamazsa doğrudan presets dizininden kopyalar
-cp /usr/share/fastfetch/presets/examples/18.jsonc ~/.config/fastfetch/config.jsonc 2>/dev/null || cp /usr/share/fastfetch/presets/18.jsonc ~/.config/fastfetch/config.jsonc
-echo "✅ İstenilen tasarım şablonu (18.jsonc) varsayılan olarak ayarlandı."
-
-# 3. Terminal açılışında otomatik çalışmasını engelle
-FISH_GREETING="$HOME/.config/fish/functions/fish_greeting.fish"
-
-if [ -f "$FISH_GREETING" ]; then
-    # Dosya içinde "fastfetch" geçen satırların başına "#" ekleyerek etkisiz hale getirir (yorum satırı yapar)
-    sed -i 's/.*fastfetch.*/# &/' "$FISH_GREETING"
-    echo "✅ Terminal açılışında Fastfetch'in otomatik çalışması başarıyla engellendi."
+if [[ -f /usr/share/fastfetch/presets/examples/18.jsonc ]]; then
+    PRESET="/usr/share/fastfetch/presets/examples/18.jsonc"
+elif [[ -f /usr/share/fastfetch/presets/18.jsonc ]]; then
+    PRESET="/usr/share/fastfetch/presets/18.jsonc"
 else
-    echo "⚠️  fish_greeting.fish dosyası bulunamadı. Zaten çalışmıyor olabilir."
+    echo "❌ Fastfetch 18.jsonc şablonu bulunamadı."
+    exit 1
 fi
 
-echo "🎉 İşlem tamam! Artık terminali açtığınızda Fastfetch görünmeyecek, ancak 'fastfetch' yazdığınızda yeni tasarımınızla karşılaşacaksınız."
+cp "$PRESET" "$FASTFETCH_DIR/config.jsonc"
+echo "✅ Fastfetch tasarımı 18.jsonc olarak ayarlandı."
+
+# 2. Fish açılışındaki otomatik Fastfetch'i devre dışı bırak
+FISH_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
+FISH_CONFIG="$FISH_DIR/config.fish"
+START_MARKER="# >>> cachyfetchfix: disable automatic fastfetch >>>"
+END_MARKER="# <<< cachyfetchfix >>>"
+
+if ! command -v fish >/dev/null 2>&1; then
+    echo "⚠️ Fish bulunamadı; otomatik başlatma ayarı atlandı."
+else
+    mkdir -p "$FISH_DIR"
+    touch "$FISH_CONFIG"
+
+    if ! grep -Fq "$START_MARKER" "$FISH_CONFIG"; then
+        TMP_CONFIG="$(mktemp "$FISH_DIR/config.fish.XXXXXX")"
+        trap 'rm -f "$TMP_CONFIG"' EXIT
+
+        cat "$FISH_CONFIG" > "$TMP_CONFIG"
+        cat >> "$TMP_CONFIG" <<'FISH_BLOCK'
+
+# >>> cachyfetchfix: disable automatic fastfetch >>>
+# Override CachyOS fish_greeting without editing system files.
+function fish_greeting
+end
+# <<< cachyfetchfix >>>
+FISH_BLOCK
+
+        if ! fish -n "$TMP_CONFIG"; then
+            echo "❌ Fish yapılandırması doğrulanamadı; mevcut dosya değiştirilmedi."
+            exit 1
+        fi
+
+        if [[ -f "$FISH_CONFIG" && ! -f "$FISH_CONFIG.cachyfetchfix.bak" ]]; then
+            cp -p "$FISH_CONFIG" "$FISH_CONFIG.cachyfetchfix.bak"
+        fi
+
+        mv "$TMP_CONFIG" "$FISH_CONFIG"
+        trap - EXIT
+        echo "✅ Fish açılışındaki otomatik Fastfetch devre dışı bırakıldı."
+    else
+        echo "ℹ️ Otomatik Fastfetch engeli zaten yapılandırılmış."
+    fi
+fi
+
+echo "🎉 Tamamlandı! Terminal açılışında Fastfetch çalışmayacak; elle 'fastfetch' komutunu kullanabilirsiniz."
